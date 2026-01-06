@@ -1,0 +1,98 @@
+@startuml AWS File Storage Architecture
+
+!define AWSPuml https://raw.githubusercontent.com/awslabs/aws-icons-for-plantuml/v18.0/dist
+!include AWSPuml/AWSCommon.puml
+!include AWSPuml/ApplicationIntegration/APIGateway.puml
+!include AWSPuml/Compute/Lambda.puml
+!include AWSPuml/Storage/SimpleStorageService.puml
+!include AWSPuml/SecurityIdentityCompliance/IAMRole.puml
+!include AWSPuml/ManagementGovernance/CloudWatch.puml
+
+title AWS Serverless File Storage API Architecture
+
+actor Client as client
+rectangle "AWS Cloud" {
+    APIGateway(api, "HTTP API Gateway", "API Gateway") {
+        rectangle "Routes" as routes {
+            label "POST /upload"
+            label "GET /download/{key}"
+        }
+    }
+    
+    Lambda(uploadLambda, "Upload URL Generator", "Node.js 20.x\nExpress Framework") 
+    Lambda(downloadLambda, "Download Redirect", "Node.js 20.x\nExpress Framework")
+    
+    IAMRole(lambdaRole, "Lambda Execution Role", "Least Privilege IAM") {
+        label "s3:PutObject"
+        label "s3:GetObject"
+        label "s3:HeadObject"
+        label "logs:CreateLogGroup"
+        label "logs:CreateLogStream"
+        label "logs:PutLogEvents"
+    }
+    
+    SimpleStorageService(s3, "File Storage Bucket", "Private S3 Bucket") {
+        label "Encryption: AES256"
+        label "Versioning: Enabled"
+        label "Public Access: Blocked"
+    }
+    
+    CloudWatch(logs, "CloudWatch Logs", "Lambda & API Logs")
+}
+
+' Upload Flow
+client -down-> api : 1. POST /upload\n{"filename": "file.txt", "content_type": "text/plain"}
+api -down-> uploadLambda : 2. Invoke Lambda
+uploadLambda .right.> lambdaRole : Assumes Role
+uploadLambda -down-> s3 : 3. Generate Pre-Signed URL\n(15 min expiration)
+uploadLambda -up-> api : 4. Return {"object_key", "upload_url"}
+api -up-> client : 5. Return Response
+client -down-> s3 : 6. PUT file to Pre-Signed URL\n(Direct Upload)
+
+' Download Flow
+client -down-> api : 7. GET /download/{key}
+api -down-> downloadLambda : 8. Invoke Lambda
+downloadLambda .left.> lambdaRole : Assumes Role
+downloadLambda -down-> s3 : 9. Check Object Exists\n10. Generate Pre-Signed URL\n(1 hour expiration)
+downloadLambda -up-> api : 11. Return HTTP 307 Redirect
+api -up-> client : 12. HTTP 307 + Location Header
+client -down-> s3 : 13. GET file from S3\n(Follow Redirect)
+
+' Logging
+uploadLambda .down.> logs : Log Execution
+downloadLambda .down.> logs : Log Execution
+api .down.> logs : Log API Requests
+
+note right of uploadLambda
+  **Upload URL Generator**
+  - Generates unique object key
+  - Creates pre-signed PUT URL
+  - Validates input parameters
+  - Returns URL valid for 15 min
+end note
+
+note right of downloadLambda
+  **Download Redirect**
+  - Validates object exists
+  - Generates pre-signed GET URL
+  - Returns HTTP 307 redirect
+  - URL valid for 1 hour
+end note
+
+note bottom of s3
+  **Security Features**
+  - Private bucket
+  - No public access
+  - Server-side encryption
+  - Versioning enabled
+  - CORS configured for direct uploads
+end note
+
+note top of lambdaRole
+  **Least Privilege Access**
+  Only permissions needed:
+  - S3 read/write to specific bucket
+  - CloudWatch logging
+end note
+
+@enduml
