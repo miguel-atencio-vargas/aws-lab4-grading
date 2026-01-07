@@ -1,103 +1,121 @@
-const express = require('express');
-const serverless = require('serverless-http');
-const AWS = require('aws-sdk');
+import { S3Client, HeadObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
-const app = express();
-const s3 = new AWS.S3();
-
-// Environment variables
+const s3Client = new S3Client({});
 const BUCKET_NAME = process.env.BUCKET_NAME;
 const DOWNLOAD_EXPIRATION = parseInt(process.env.DOWNLOAD_EXPIRATION || '3600', 10); // 1 hour
 
 /**
- * GET /download/{key+}
- * Generate a pre-signed URL for downloading a file and redirect to it
+ * Lambda handler for downloading files via HTTP 307 redirect
  * 
- * Path parameter:
- *   key: The S3 object key (can include slashes)
+ * Event (API Gateway HTTP API format):
+ * {
+ *   "pathParameters": { "key": "uploads/..." },
+ *   "rawPath": "/download/uploads/...",
+ *   "requestContext": {...}
+ * }
  * 
- * Response:
- *   HTTP 307 Temporary Redirect with Location header pointing to pre-signed URL
+ * Returns HTTP 307 Temporary Redirect
  * 
  * Status Code Justification:
  * Using 307 (Temporary Redirect) because:
- * - It explicitly preserves the HTTP method (GET in this case)
- * - It's semantically correct for temporary URLs (pre-signed URLs expire)
+ * - Explicitly preserves the HTTP method (GET in this case)
+ * - Semantically correct for temporary URLs (pre-signed URLs expire)
  * - More explicit than 302 about the temporary nature and method preservation
- * - Prevents potential issues with clients changing request methods
  */
-app.get('/download/*', async (req, res) => {
+export const handler = async (event) => {
+    console.log('Event received:', JSON.stringify(event, null, 2));
+
     try {
-        // Extract the object key from the path
-        // The path will be /download/{key}, so we remove the /download/ prefix
-        const fullPath = req.path;
-        const objectKey = fullPath.replace(/^\/download\//, '');
+        // Extract object key from path parameter or rawPath
+        let objectKey = event.pathParameters?.key;
+
+        // If key is not in pathParameters, try to extract from rawPath
+        if (!objectKey && event.rawPath) {
+            const match = event.rawPath.match(/\/download\/(.+)/);
+            objectKey = match ? match[1] : null;
+        }
 
         if (!objectKey) {
-            return res.status(400).json({
-                error: 'Missing object key',
-                message: 'Object key is required in the path: /download/{key}',
-            });
+            return {
+                statusCode: 400,
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Access-Control-Allow-Origin': '*',
+                },
+                body: JSON.stringify({
+                    error: 'Missing object key',
+                    message: 'Object key is required in the path: /download/{key}',
+                }),
+            };
         }
 
         // Decode URL-encoded key (handles special characters and spaces)
         const decodedKey = decodeURIComponent(objectKey);
+        console.log('Looking for object:', decodedKey);
 
-        // Optional: Check if object exists (can be skipped to reduce latency)
+        // Check if object exists
         try {
-            await s3.headObject({
+            const headCommand = new HeadObjectCommand({
                 Bucket: BUCKET_NAME,
                 Key: decodedKey,
-            }).promise();
+            });
+            await s3Client.send(headCommand);
+            console.log('Object exists');
         } catch (headError) {
-            if (headError.code === 'NotFound') {
-                return res.status(404).json({
-                    error: 'Object not found',
-                    message: `The requested object '${decodedKey}' does not exist`,
-                });
+            if (headError.name === 'NotFound' || headError.$metadata?.httpStatusCode === 404) {
+                return {
+                    statusCode: 404,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Access-Control-Allow-Origin': '*',
+                    },
+                    body: JSON.stringify({
+                        error: 'Object not found',
+                        message: `The requested object '${decodedKey}' does not exist`,
+                    }),
+                };
             }
-            // If it's a permission error or other error, we'll still try to generate the URL
+            // If it's a permission error or other error, continue to generate URL
             console.warn('HeadObject check failed:', headError.message);
         }
 
-        // Generate pre-signed URL for GET operation
-        const params = {
+        // Generate pre-signed URL for download
+        const command = new GetObjectCommand({
             Bucket: BUCKET_NAME,
             Key: decodedKey,
-            Expires: DOWNLOAD_EXPIRATION,
+        });
+
+        const downloadUrl = await getSignedUrl(s3Client, command, {
+            expiresIn: DOWNLOAD_EXPIRATION,
+        });
+
+        console.log('Generated pre-signed URL, returning 307 redirect');
+
+        // Return HTTP 307 redirect
+        return {
+            statusCode: 307,
+            headers: {
+                'Location': downloadUrl,
+                'Cache-Control': 'no-cache, no-store, must-revalidate',
+                'Access-Control-Allow-Origin': '*',
+            },
+            body: '',
         };
-
-        const downloadUrl = await s3.getSignedUrlPromise('getObject', params);
-
-        // Return HTTP 307 redirect with Location header
-        res.status(307)
-            .set('Location', downloadUrl)
-            .set('Cache-Control', 'no-cache, no-store, must-revalidate')
-            .send();
 
     } catch (error) {
         console.error('Error generating download URL:', error);
 
-        res.status(500).json({
-            error: 'Failed to generate download URL',
-            message: error.message,
-        });
+        return {
+            statusCode: 500,
+            headers: {
+                'Content-Type': 'application/json',
+                'Access-Control-Allow-Origin': '*',
+            },
+            body: JSON.stringify({
+                error: 'Failed to generate download URL',
+                message: error.message,
+            }),
+        };
     }
-});
-
-// Health check endpoint
-app.get('/health', (req, res) => {
-    res.status(200).json({ status: 'healthy' });
-});
-
-// Error handling middleware
-app.use((err, req, res, next) => {
-    console.error('Unhandled error:', err);
-    res.status(500).json({
-        error: 'Internal server error',
-        message: err.message,
-    });
-});
-
-// Export the serverless handler
-module.exports.handler = serverless(app);
+};
