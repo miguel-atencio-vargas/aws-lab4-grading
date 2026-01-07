@@ -4,14 +4,14 @@ A production-ready serverless file storage solution using AWS CloudFormation (In
 
 ## 🏗️ Architecture Overview
 
-![Architecture Diagram](https://www.plantuml.com/plantuml/proxy?src=https://raw.githubusercontent.com/YOUR_USERNAME/YOUR_REPO/main/diagrams/architecture.puml)
+![Architecture Diagram](https://www.plantuml.com/plantuml/proxy?src=https://raw.githubusercontent.com/miguel-atencio-vargas/aws-lab4-grading/main/diagrams/architecture.puml)
 
-> **Note:** Replace `YOUR_USERNAME/YOUR_REPO` in the URL above with your actual GitHub repository path, or view the diagram directly at [PlantText](https://www.planttext.com/) by pasting the contents of [`diagrams/architecture.puml`](diagrams/architecture.puml).
+> **Note:** Replace `miguel-atencio-vargas/aws-lab4-grading` in the URL above with your actual GitHub repository path, or view the diagram directly at [PlantText](https://www.planttext.com/) by pasting the contents of [`diagrams/architecture.puml`](diagrams/architecture.puml).
 
 ### Components
 
 - **HTTP API Gateway**: Serverless HTTP API with two endpoints
-- **Lambda Functions**: Node.js 20.x with Express framework
+- **Lambda Functions**: Node.js 20.x with AWS SDK v3
   - Upload URL Generator: Creates pre-signed PUT URLs
   - Download Redirect: Creates pre-signed GET URLs with HTTP 307 redirects
 - **S3 Bucket**: Private storage with encryption and versioning
@@ -144,7 +144,7 @@ Resources:
                 Action: [s3:PutObject, s3:GetObject, s3:HeadObject]
                 Resource: !Sub '${FileStorageBucket.Arn}/*'
   
-  # Lambda Functions - Node.js 20.x with Express
+  # Lambda Functions - Node.js 20.x with AWS SDK v3
   UploadUrlFunction:
     Type: AWS::Lambda::Function
     Properties:
@@ -239,23 +239,134 @@ Resources:
 
 1. **Fork this repository** to your GitHub account
 
-2. **Configure GitHub Secrets:**
+2. **Set up AWS Credentials for GitHub Actions:**
 
-   Go to: `Settings` → `Secrets and variables` → `Actions` → `New repository secret`
+   You need to create an IAM user with programmatic access and configure the credentials as GitHub secrets.
 
-   Add the following secrets:
-   - `AWS_ACCESS_KEY_ID`: Your AWS access key
-   - `AWS_SECRET_ACCESS_KEY`: Your AWS secret key
-   - `AWS_REGION`: AWS region (e.g., `us-east-1`)
-   - `AWS_ACCOUNT_ID`: Your AWS account ID (12-digit number)
+   ### Option A: Create IAM User via AWS Console (Web)
+
+   1. **Log in to AWS Console**:
+      - Go to https://console.aws.amazon.com/
+      - Sign in with your AWS account
+
+   2. **Navigate to IAM**:
+      - Search for "IAM" in the top search bar
+      - Click on "IAM" (Identity and Access Management)
+
+   3. **Create a new IAM user**:
+      - In the left sidebar, click **"Users"**
+      - Click **"Create user"** button
+      - Enter username: `github-actions-deployer` (or any name you prefer)
+      - Click **"Next"**
+
+   4. **Set permissions**:
+      - Select **"Attach policies directly"**
+      - Search and select the following policies:
+        - `AWSCloudFormationFullAccess`
+        - `IAMFullAccess` (needed to create roles)
+        - `AWSLambda_FullAccess`
+        - `AmazonS3FullAccess`
+        - `AmazonAPIGatewayAdministrator`
+        - `CloudWatchLogsFullAccess`
+      - Click **"Next"**
+      - Click **"Create user"**
+
+   5. **Create Access Keys**:
+      - Click on the newly created user
+      - Go to the **"Security credentials"** tab
+      - Scroll down to **"Access keys"** section
+      - Click **"Create access key"**
+      - Select **"Application running outside AWS"** or **"Third-party service"**
+      - Click **"Next"**
+      - (Optional) Add a description tag: "GitHub Actions deployment"
+      - Click **"Create access key"**
+
+   6. **Save your credentials**:
+      - **IMPORTANT**: Copy both values immediately:
+        - **Access key ID** (looks like: `AKIAIOSFODNN7EXAMPLE`)
+        - **Secret access key** (looks like: `wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY`)
+      - Click **"Download .csv file"** as backup
+      - ⚠️ **WARNING**: This is the only time you'll see the secret access key!
+
+   7. **Get your AWS Account ID**:
+      - Click on your username in the top-right corner
+      - Your 12-digit **Account ID** will be displayed in the dropdown
+
+   ### Option B: Create IAM User via AWS CLI
+
+   ```bash
+   # Create IAM user
+   aws iam create-user --user-name github-actions-deployer
+
+   # Attach required policies
+   aws iam attach-user-policy --user-name github-actions-deployer \
+     --policy-arn arn:aws:iam::aws:policy/AWSCloudFormationFullAccess
+   
+   aws iam attach-user-policy --user-name github-actions-deployer \
+     --policy-arn arn:aws:iam::aws:policy/IAMFullAccess
+   
+   aws iam attach-user-policy --user-name github-actions-deployer \
+     --policy-arn arn:aws:iam::aws:policy/AWSLambda_FullAccess
+   
+   aws iam attach-user-policy --user-name github-actions-deployer \
+     --policy-arn arn:aws:iam::aws:policy/AmazonS3FullAccess
+   
+   aws iam attach-user-policy --user-name github-actions-deployer \
+     --policy-arn arn:aws:iam::aws:policy/AmazonAPIGatewayAdministrator
+   
+   aws iam attach-user-policy --user-name github-actions-deployer \
+     --policy-arn arn:aws:iam::aws:policy/CloudWatchLogsFullAccess
+
+   # Create access key
+   aws iam create-access-key --user-name github-actions-deployer
+
+   # Output will show AccessKeyId and SecretAccessKey - save these!
+   
+   # Get your AWS Account ID
+   aws sts get-caller-identity --query Account --output text
+   ```
+
+   ### Configure GitHub Secrets
+
+   1. **Go to your forked GitHub repository**
+   
+   2. **Navigate to Settings**:
+      - Click on **"Settings"** tab (top right of repository)
+      - In the left sidebar, expand **"Secrets and variables"**
+      - Click **"Actions"**
+
+   3. **Add secrets** (click "New repository secret" for each):
+
+      | Secret Name | Value | Example |
+      |------------|-------|---------|
+      | `AWS_ACCESS_KEY_ID` | Your IAM Access Key ID | `AKIAIOSFODNN7EXAMPLE` |
+      | `AWS_SECRET_ACCESS_KEY` | Your IAM Secret Access Key | `wJalrXUtnFEMI/K7MDENG/...` |
+      | `AWS_REGION` | AWS region to deploy to | `us-east-1` |
+      | `AWS_ACCOUNT_ID` | Your 12-digit AWS account ID | `123456789012` |
+
+   4. **Verify secrets are set**:
+      - You should see all 4 secrets listed (values will be hidden)
+      - Secrets are now available to GitHub Actions workflows
+
+   > **Security Note**: Never commit AWS credentials to your repository. Always use GitHub Secrets for sensitive information.
 
 3. **Trigger deployment:**
-   - **Automatic**: Push to `main` branch
-   - **Manual**: Go to `Actions` tab → `Deploy File Storage API` → `Run workflow`
+   - **Option A - Automatic**: Push code to `main` branch:
+     ```bash
+     git add .
+     git commit -m "Deploy file storage API"
+     git push origin main
+     ```
+   - **Option B - Manual**: Go to GitHub repository → `Actions` tab → `Deploy File Storage API` → Click `Run workflow` → Select branch `main` → Click `Run workflow`
 
 4. **View deployment results:**
-   - Check the Actions tab for deployment status
-   - API endpoint and bucket name will be displayed in job summary
+   - Go to the `Actions` tab in your GitHub repository
+   - Click on the latest workflow run
+   - Monitor deployment progress in real-time
+   - Once complete, scroll to bottom to see job summary with:
+     - ✅ API Endpoint URL
+     - ✅ S3 Bucket name
+     - ✅ Test commands
 
 ## 📋 Usage Examples
 
@@ -409,10 +520,9 @@ fi
 
 - [AWS CloudFormation Documentation](https://docs.aws.amazon.com/cloudformation/)
 - [AWS Lambda with Node.js](https://docs.aws.amazon.com/lambda/latest/dg/lambda-nodejs.html)
+- [AWS SDK for JavaScript v3](https://docs.aws.amazon.com/AWSJavaScriptSDK/v3/latest/)
 - [HTTP API Gateway](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api.html)
 - [S3 Pre-Signed URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/PresignedUrlUploadObject.html)
-- [Express.js Documentation](https://expressjs.com/)
-- [serverless-http](https://github.com/dougmoscrop/serverless-http)
 
 ## 🤝 Contributing
 
@@ -433,5 +543,4 @@ This project is licensed under the ISC License.
 ## 🙏 Acknowledgments
 
 - AWS for providing excellent serverless infrastructure
-- Express.js community for the web framework
-- serverless-http for making Express compatible with Lambda
+- AWS SDK team for the modular v3 SDK
