@@ -321,6 +321,7 @@ Resources:
       - `AmazonS3FullAccess`
       - `AmazonAPIGatewayAdministrator`
       - `CloudWatchLogsFullAccess`
+      - `IAMFullAccess`
    7. Click **"Next"**
    8. **Role name**: `GitHubActionsDeployRole`
    9. Click **"Create role"**
