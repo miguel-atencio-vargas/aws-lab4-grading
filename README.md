@@ -4,9 +4,47 @@ A production-ready serverless file storage solution using AWS CloudFormation (In
 
 ## 🏗️ Architecture Overview
 
-![Architecture Diagram](https://www.plantuml.com/plantuml/proxy?src=https://raw.githubusercontent.com/miguel-atencio-vargas/aws-lab4-grading/main/diagrams/architecture.puml)
+```mermaid
+graph TD
+    Client[Client]
+    subgraph AWS_Cloud [AWS Cloud]
+        API[HTTP API Gateway]
+        UploadLambda[Upload URL Generator<br/>Node.js 20.x]
+        DownloadLambda[Download Redirect<br/>Node.js 20.x]
+        IAM[IAM Role<br/>Least Privilege]
+        S3[S3 Bucket<br/>Private]
+        CW[CloudWatch Logs]
+    end
 
-> **Note:** Replace `miguel-atencio-vargas/aws-lab4-grading` in the URL above with your actual GitHub repository path, or view the diagram directly at [PlantText](https://www.planttext.com/) by pasting the contents of [`diagrams/architecture.puml`](diagrams/architecture.puml).
+    %% Upload Flow
+    Client -- 1. POST /upload --> API
+    API -- 2. Invoke --> UploadLambda
+    UploadLambda -.-> IAM
+    UploadLambda -- 3. Gen Pre-signed URL --> S3
+    UploadLambda -- 4. Return URL --> API
+    API -- 5. Return Response --> Client
+    Client -- 6. PUT File (Direct) --> S3
+
+    %% Download Flow
+    Client -- 7. GET /download/{key} --> API
+    API -- 8. Invoke --> DownloadLambda
+    DownloadLambda -.-> IAM
+    DownloadLambda -- 9. Check & Gen URL --> S3
+    DownloadLambda -- 11. Return 307 --> API
+    API -- 12. 307 Redirect --> Client
+    Client -- 13. GET File (Follow Redirect) --> S3
+
+    %% Logging
+    UploadLambda -.-> CW
+    DownloadLambda -.-> CW
+    API -.-> CW
+
+    classDef aws fill:#FF9900,stroke:#232F3E,stroke-width:2px,color:white;
+    classDef client fill:#3b82f6,stroke:#2563eb,stroke-width:2px,color:white;
+    
+    class API,UploadLambda,DownloadLambda,IAM,S3,CW aws;
+    class Client client;
+```
 
 ### Components
 
@@ -239,116 +277,161 @@ Resources:
 
 1. **Fork this repository** to your GitHub account
 
-2. **Set up AWS Credentials for GitHub Actions:**
+2. **Set up AWS IAM Role for GitHub Actions (OIDC - Best Practice):**
 
-   You need to create an IAM user with programmatic access and configure the credentials as GitHub secrets.
+   Instead of using long-lived access keys, we'll use **IAM Roles with OIDC** for temporary, secure credentials.
 
-   ### Option A: Create IAM User via AWS Console (Web)
+   ### Step 2.1: Create OIDC Provider (One-time setup per AWS account)
 
-   1. **Log in to AWS Console**:
-      - Go to https://console.aws.amazon.com/
-      - Sign in with your AWS account
+   **Via AWS Console:**
+   
+   1. Go to [IAM Console](https://console.aws.amazon.com/iam/)
+   2. Click **"Identity providers"** in left sidebar
+   3. Click **"Add provider"**
+   4. Select provider type: **"OpenID Connect"**
+   5. Configure:
+      - **Provider URL**: `https://token.actions.githubusercontent.com`
+      - Click **"Get thumbprint"** (auto-fills)
+      - **Audience**: `sts.amazonaws.com`
+   6. Click **"Add provider"**
 
-   2. **Navigate to IAM**:
-      - Search for "IAM" in the top search bar
-      - Click on "IAM" (Identity and Access Management)
-
-   3. **Create a new IAM user**:
-      - In the left sidebar, click **"Users"**
-      - Click **"Create user"** button
-      - Enter username: `github-actions-deployer` (or any name you prefer)
-      - Click **"Next"**
-
-   4. **Set permissions**:
-      - Select **"Attach policies directly"**
-      - Search and select the following policies:
-        - `AWSCloudFormationFullAccess`
-        - `IAMFullAccess` (needed to create roles)
-        - `AWSLambda_FullAccess`
-        - `AmazonS3FullAccess`
-        - `AmazonAPIGatewayAdministrator`
-        - `CloudWatchLogsFullAccess`
-      - Click **"Next"**
-      - Click **"Create user"**
-
-   5. **Create Access Keys**:
-      - Click on the newly created user
-      - Go to the **"Security credentials"** tab
-      - Scroll down to **"Access keys"** section
-      - Click **"Create access key"**
-      - Select **"Application running outside AWS"** or **"Third-party service"**
-      - Click **"Next"**
-      - (Optional) Add a description tag: "GitHub Actions deployment"
-      - Click **"Create access key"**
-
-   6. **Save your credentials**:
-      - **IMPORTANT**: Copy both values immediately:
-        - **Access key ID** (looks like: `AKIAIOSFODNN7EXAMPLE`)
-        - **Secret access key** (looks like: `wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY`)
-      - Click **"Download .csv file"** as backup
-      - ⚠️ **WARNING**: This is the only time you'll see the secret access key!
-
-   7. **Get your AWS Account ID**:
-      - Click on your username in the top-right corner
-      - Your 12-digit **Account ID** will be displayed in the dropdown
-
-   ### Option B: Create IAM User via AWS CLI
-
+   **Via AWS CLI:**
    ```bash
-   # Create IAM user
-   aws iam create-user --user-name github-actions-deployer
-
-   # Attach required policies
-   aws iam attach-user-policy --user-name github-actions-deployer \
-     --policy-arn arn:aws:iam::aws:policy/AWSCloudFormationFullAccess
-   
-   aws iam attach-user-policy --user-name github-actions-deployer \
-     --policy-arn arn:aws:iam::aws:policy/IAMFullAccess
-   
-   aws iam attach-user-policy --user-name github-actions-deployer \
-     --policy-arn arn:aws:iam::aws:policy/AWSLambda_FullAccess
-   
-   aws iam attach-user-policy --user-name github-actions-deployer \
-     --policy-arn arn:aws:iam::aws:policy/AmazonS3FullAccess
-   
-   aws iam attach-user-policy --user-name github-actions-deployer \
-     --policy-arn arn:aws:iam::aws:policy/AmazonAPIGatewayAdministrator
-   
-   aws iam attach-user-policy --user-name github-actions-deployer \
-     --policy-arn arn:aws:iam::aws:policy/CloudWatchLogsFullAccess
-
-   # Create access key
-   aws iam create-access-key --user-name github-actions-deployer
-
-   # Output will show AccessKeyId and SecretAccessKey - save these!
-   
-   # Get your AWS Account ID
-   aws sts get-caller-identity --query Account --output text
+   aws iam create-open-id-connect-provider \
+     --url "https://token.actions.githubusercontent.com" \
+     --client-id-list "sts.amazonaws.com" \
+     --thumbprint-list "6938fd4d98bab03faadb97b34396831e3780aea1"
    ```
 
-   ### Configure GitHub Secrets
+   ### Step 2.2: Create IAM Role for GitHub Actions
 
-   1. **Go to your forked GitHub repository**
+   **Via AWS Console:**
+
+   1. Go to [IAM Roles](https://console.aws.amazon.com/iam/home#/roles)
+   2. Click **"Create role"**
+   3. Select **"Web identity"**
+   4. Configure:
+      - **Identity provider**: `token.actions.githubusercontent.com`
+      - **Audience**: `sts.amazonaws.com`
+   5. Click **"Next"**
+   6. Attach permissions policies:
+      - `AWSCloudFormationFullAccess`
+      - `IAMFullAccess`
+      - `AWSLambda_FullAccess`
+      - `AmazonS3FullAccess`
+      - `AmazonAPIGatewayAdministrator`
+      - `CloudWatchLogsFullAccess`
+   7. Click **"Next"**
+   8. **Role name**: `GitHubActionsDeployRole`
+   9. Click **"Create role"**
+   10. **Edit Trust Policy**:
+       - Click on the newly created role
+       - Go to **"Trust relationships"** tab
+       - Click **"Edit trust policy"**
+       - Replace with this (update `YOUR_GITHUB_USERNAME` and `YOUR_REPO_NAME`):
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Principal": {
+           "Federated": "arn:aws:iam::YOUR_AWS_ACCOUNT_ID:oidc-provider/token.actions.githubusercontent.com"
+         },
+         "Action": "sts:AssumeRoleWithWebIdentity",
+         "Condition": {
+           "StringEquals": {
+             "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+           },
+           "StringLike": {
+             "token.actions.githubusercontent.com:sub": "repo:YOUR_GITHUB_USERNAME/YOUR_REPO_NAME:*"
+           }
+         }
+       }
+     ]
+   }
+   ```
+
+   11. Click **"Update policy"**
+   12. Copy the **Role ARN** (looks like: `arn:aws:iam::123456789012:role/GitHubActionsDeployRole`)
+
+   **Via AWS CLI:**
+
+   ```bash
+   # Get your AWS Account ID
+   AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
    
-   2. **Navigate to Settings**:
-      - Click on **"Settings"** tab (top right of repository)
-      - In the left sidebar, expand **"Secrets and variables"**
-      - Click **"Actions"**
+   # Create trust policy file (replace YOUR_GITHUB_USERNAME/YOUR_REPO_NAME)
+   cat > trust-policy.json <<EOF
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Principal": {
+           "Federated": "arn:aws:iam::${AWS_ACCOUNT_ID}:oidc-provider/token.actions.githubusercontent.com"
+         },
+         "Action": "sts:AssumeRoleWithWebIdentity",
+         "Condition": {
+           "StringEquals": {
+             "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+           },
+           "StringLike": {
+             "token.actions.githubusercontent.com:sub": "repo:YOUR_GITHUB_USERNAME/YOUR_REPO_NAME:*"
+           }
+         }
+       }
+     ]
+   }
+   EOF
 
-   3. **Add secrets** (click "New repository secret" for each):
+   # Create the role
+   aws iam create-role \
+     --role-name GitHubActionsDeployRole \
+     --assume-role-policy-document file://trust-policy.json
+
+   # Attach policies
+   aws iam attach-role-policy --role-name GitHubActionsDeployRole \
+     --policy-arn arn:aws:iam::aws:policy/AWSCloudFormationFullAccess
+   
+   aws iam attach-role-policy --role-name GitHubActionsDeployRole \
+     --policy-arn arn:aws:iam::aws:policy/IAMFullAccess
+   
+   aws iam attach-role-policy --role-name GitHubActionsDeployRole \
+     --policy-arn arn:aws:iam::aws:policy/AWSLambda_FullAccess
+   
+   aws iam attach-role-policy --role-name GitHubActionsDeployRole \
+     --policy-arn arn:aws:iam::aws:policy/AmazonS3FullAccess
+   
+   aws iam attach-role-policy --role-name GitHubActionsDeployRole \
+     --policy-arn arn:aws:iam::aws:policy/AmazonAPIGatewayAdministrator
+   
+   aws iam attach-role-policy --role-name GitHubActionsDeployRole \
+     --policy-arn arn:aws:iam::aws:policy/CloudWatchLogsFullAccess
+
+   # Get the Role ARN
+   aws iam get-role --role-name GitHubActionsDeployRole --query 'Role.Arn' --output text
+   ```
+
+   ### Step 2.3: Configure GitHub Repository Settings
+
+   1. Go to your forked GitHub repository
+   2. Go to **Settings** → **Secrets and variables** → **Actions**
+   3. Click **"New repository secret"** and add:
 
       | Secret Name | Value | Example |
       |------------|-------|---------|
-      | `AWS_ACCESS_KEY_ID` | Your IAM Access Key ID | `AKIAIOSFODNN7EXAMPLE` |
-      | `AWS_SECRET_ACCESS_KEY` | Your IAM Secret Access Key | `wJalrXUtnFEMI/K7MDENG/...` |
+      | `AWS_ROLE_ARN` | IAM Role ARN from previous step | `arn:aws:iam::123456789012:role/GitHubActionsDeployRole` |
       | `AWS_REGION` | AWS region to deploy to | `us-east-1` |
-      | `AWS_ACCOUNT_ID` | Your 12-digit AWS account ID | `123456789012` |
 
-   4. **Verify secrets are set**:
-      - You should see all 4 secrets listed (values will be hidden)
-      - Secrets are now available to GitHub Actions workflows
+   4. **Verify secrets are set** - you should see 2 secrets listed
 
-   > **Security Note**: Never commit AWS credentials to your repository. Always use GitHub Secrets for sensitive information.
+   > **Security Benefits**: 
+   > - ✅ No long-lived credentials stored
+   > - ✅ Temporary credentials auto-expire
+   > - ✅ Role can only be assumed by your specific GitHub repo
+   > - ✅ Follows AWS security best practices
 
 3. **Trigger deployment:**
    - **Option A - Automatic**: Push code to `main` branch:

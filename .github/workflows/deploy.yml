@@ -15,6 +15,11 @@ jobs:
     name: Deploy CloudFormation Stack
     runs-on: ubuntu-latest
     
+    # Permission needed for OIDC token
+    permissions:
+      id-token: write
+      contents: read
+    
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -24,11 +29,10 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Configure AWS credentials
+      - name: Configure AWS credentials from OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ secrets.AWS_REGION || env.AWS_REGION }}
 
       - name: Install dependencies for Upload URL Lambda
@@ -51,7 +55,8 @@ jobs:
 
       - name: Create S3 bucket for Lambda deployment (if not exists)
         run: |
-          BUCKET_NAME="lambda-deployment-${{ secrets.AWS_ACCOUNT_ID || github.repository_owner }}-${{ secrets.AWS_REGION || env.AWS_REGION }}"
+          AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          BUCKET_NAME="lambda-deployment-${AWS_ACCOUNT_ID}-${{ secrets.AWS_REGION || env.AWS_REGION }}"
           aws s3 mb s3://${BUCKET_NAME} --region ${{ secrets.AWS_REGION || env.AWS_REGION }} 2>/dev/null || true
           echo "DEPLOYMENT_BUCKET=${BUCKET_NAME}" >> $GITHUB_ENV
 
