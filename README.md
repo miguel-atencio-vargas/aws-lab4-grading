@@ -1,5 +1,8 @@
 # AWS Serverless File Storage API
 
+Link to the Google Doc:
+https://docs.google.com/document/d/1iOJS6q5jeNuXfupmmDQk3N1rhz-8TZU3dM4kNzBoD-c/edit?usp=sharing
+
 A production-ready serverless file storage solution using AWS CloudFormation (Infrastructure as Code), HTTP API Gateway, Lambda functions, and S3. This system provides secure file upload and download capabilities using pre-signed URLs.
 
 ## 🏗️ Architecture Overview
